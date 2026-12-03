@@ -1,6 +1,8 @@
-// idt.rs
+//TekitouOS/kernel/src/idt.rs
 use core::arch::{asm, naked_asm};
 use core::mem::size_of;
+use core::sync::atomic::{AtomicU64, Ordering};
+use crate::pic;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -176,6 +178,14 @@ macro_rules! isr_with_err {
 
 // ---- Rust 側ハンドラ ----
 
+extern "sysv64" fn unhandled(frame: &InterruptStackFrame) {
+    crate::fatal!("unhandled interrupt rip={:#x}", frame.rip);
+}
+
+
+
+
+
 extern "sysv64" fn breakpoint(frame: &InterruptStackFrame) {
     crate::serial_println!("[EXCEPTION] #BP rip={:#x}", frame.rip);
 }
@@ -203,28 +213,49 @@ extern "sysv64" fn double_fault(frame: &InterruptStackFrame, _code: u64) -> ! {
     crate::fatal!("#DF {:#x?}", frame);
 }
 
-// ---- スタブの実体 ----
+extern "sysv64" fn divide_error(frame: &InterruptStackFrame) {
+    crate::fatal!("#DE divide error rip={:#x}", frame.rip);
+}
 
+
+// ---- スタブの実体 ----
+isr_no_err!(stub_unhandled, unhandled);
 isr_no_err!(stub_breakpoint, breakpoint);
 isr_no_err!(stub_invalid_opcode, invalid_opcode);
 isr_with_err!(stub_double_fault, double_fault, diverging);
 isr_with_err!(stub_general_protection, general_protection);
 isr_with_err!(stub_page_fault, page_fault);
+isr_no_err!(stub_divide_error, divide_error);
 
 pub fn init() {
     let cs = crate::gdt::KERNEL_CS; // GDT側のセレクタ定数に合わせる
     unsafe {
         let idt = &raw mut IDT;
+        for e in (*idt).0.iter_mut() {
+            *e = IdtEntry::new(stub_unhandled as *const () as usize as u64, cs, 0);
+        }
+        (*idt).0[0] = IdtEntry::new(stub_divide_error as *const () as usize as u64, cs, 0);
         (*idt).0[3]  = IdtEntry::new(stub_breakpoint as *const () as usize as u64, cs, 0);
         (*idt).0[6]  = IdtEntry::new(stub_invalid_opcode as *const () as usize as u64, cs, 0);
         (*idt).0[8]  = IdtEntry::new(stub_double_fault as *const () as usize as u64, cs, 1); // IST1
         (*idt).0[13] = IdtEntry::new(stub_general_protection as *const () as usize as u64, cs, 0);
         (*idt).0[14] = IdtEntry::new(stub_page_fault as *const () as usize as u64, cs, 0);
+        (*idt).0[0x20] = IdtEntry::new(stub_timer as *const () as usize as u64, cs, 0);
 
         let ptr = DescriptorTablePointer {
             limit: (size_of::<Idt>() - 1) as u16,
             base: idt as u64,
         };
         asm!("lidt [{}]", in(reg) &ptr, options(readonly, nostack, preserves_flags));
+
     }
 }
+
+pub static TICKS: AtomicU64 = AtomicU64::new(0);
+
+extern "sysv64" fn timer(_f: &InterruptStackFrame) {
+    TICKS.fetch_add(1, Ordering::Relaxed);
+    pic::eoi(0);
+}
+isr_no_err!(stub_timer, timer);
+

@@ -4,6 +4,7 @@ mod table;
 mod mapping;
 pub(crate) mod tlb;
 mod address_space;
+pub mod change_pml4;
 
 pub(crate) use crate::paging::mapping::protect_page;
 pub(crate) use crate::paging::mapping::translate;

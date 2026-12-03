@@ -1,3 +1,4 @@
+//TekitouOS/kernel/src/gdt.rs
 use core::arch::asm;
 use core::mem::size_of;
 

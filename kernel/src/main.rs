@@ -1,3 +1,4 @@
+//TekitouOS/kernel/src/main.rs
 #![no_std]
 #![no_main]
 extern crate alloc;
@@ -11,7 +12,9 @@ mod basic_renderer;
 pub mod serial;
 mod gdt;
 mod idt;
+mod pic;
 
+use alloc::string::ToString;
 use core::cell::UnsafeCell;
 use core::mem::{size_of, MaybeUninit};
 use core::panic::PanicInfo;
@@ -124,7 +127,31 @@ pub extern "win64" fn _start(boot_info: *const BootInfo) -> !{
 
     fill_screen(info, ScreenColor::White);
 
+    serial_println!("Initializing GDT...");
+
     gdt::init();
+
+    serial_println!("Initialized GDT!");
+    serial_println!("Initializing IDT...");
+
+
+    idt::init();
+
+    serial_println!("Initialized IDT!");
+
+
+
+    serial_println!("Initializing PIC...");
+
+
+    pic::init_and_mask_all();
+
+    pic::pit_init(100);
+    pic::unmask(0);
+
+    serial_println!("Initialized PIC!");
+
+
 
     serial_println!("Initializing Memory...");
 
@@ -144,7 +171,7 @@ pub extern "win64" fn _start(boot_info: *const BootInfo) -> !{
 
     // _start は戻らないので、この変数は drop されない。
     // (名前に _ を付けても、単独の `_` と違って即 drop はされない)
-    let _kernel_space = change_pml4();
+    let _kernel_space = crate::paging::change_pml4::change_pml4();
 
     serial_println!("Changed PML4!");
     serial_println!("Initializing Heap...");
@@ -165,10 +192,20 @@ pub extern "win64" fn _start(boot_info: *const BootInfo) -> !{
     serial_println!("TekitouOS Initialize Success!");
 
     fill_screen(info, ScreenColor::Green);
-    
 
+    unsafe { core::arch::asm!("sti", options(nomem, nostack)); }
+
+    let mut last = 0;
     loop {
-        core::hint::spin_loop(); //復帰しないhltにするといろいろ厄介なことが起きる(VMwareでメッセージが出て終了されるとか、実機で電源ボタンワンタップで切れなくなるなど...)から
+        unsafe { core::arch::asm!("hlt", options(nomem, nostack)); }
+        let t = idt::TICKS.load(Ordering::Relaxed);
+        if t / 100 != last {
+            last = t / 100;
+            serial_println!("tick {}s", last);
+            // 実機確認用：文字の代わりに1秒ごとに色を変える（Lチカならぬ画面チカ）
+            let color = if last % 2 == 0 { ScreenColor::Green } else { ScreenColor::White };
+            fill_screen(info, color);
+        }
     }
 }
 
@@ -239,7 +276,6 @@ fn framebuffer_is_valid(info: &BootInfo) -> bool {
         || info.framebuffer_width == 0
         || info.framebuffer_height == 0
         || info.pixels_per_scan_line < info.framebuffer_width
-        || info.pixel_format == PIXEL_BLT_ONLY
     {
         return false;
     }
@@ -271,23 +307,6 @@ fn memory_map_is_valid(info: &BootInfo) -> bool {
 }
 
 // ---- ページング ----
-
-fn change_pml4() -> paging::AddressSpace {
-    let mut space = match paging::AddressSpace::new() {
-        Some(space) => space,
-        None => halt(),
-    };
-
-    if !unsafe { space.inherit_current_mappings() } {
-        halt();
-    }
-
-    if unsafe { space.activate() }.is_none() {
-        halt();
-    }
-
-    space
-}
 
 // ---- 停止 / panic ----
 
