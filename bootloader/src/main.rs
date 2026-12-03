@@ -68,6 +68,7 @@ tekito_enter_kernel_on_stack:
 "#
 );
 
+
 // UEFIの共通テーブルヘッダー
 #[repr(C)]
 #[allow(dead_code)]

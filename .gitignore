@@ -3,3 +3,4 @@ esp/
 .idea
 *.bin
 *.log
+*.fd

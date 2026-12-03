@@ -15,13 +15,17 @@ copy /Y target\x86_64-unknown-none\release\kernel esp\kernel.elf
 if errorlevel 1 exit /b 1
 
 echo [5/5] Starting QEMU...
-"C:\Program Files\qemu\qemu-system-x86_64.exe" ^
+start "" "C:\Program Files\qemu\qemu-system-x86_64.exe" ^
     -machine q35,smm=on ^
     -m 1G ^
     -global driver=cfi.pflash01,property=secure,value=on ^
-    -drive "if=pflash,format=raw,unit=0,file=esp\edk2-x86_64-secure-code.fd,readonly=on" ^
-    -drive "if=pflash,format=raw,unit=1,file=esp\edk2-i386-vars.fd" ^
+    -drive "if=pflash,format=raw,unit=0,file=edk2-x86_64-secure-code.fd,readonly=on" ^
+    -drive "if=pflash,format=raw,unit=1,file=edk2-i386-vars.fd" ^
     -drive "format=raw,file=fat:rw:esp" ^
-    -d int -D qemu-int.log
+    -no-reboot ^
+    -no-shutdown ^
+    -d int -D qemu-int.log ^
+    -monitor stdio
+    @REM     -serial stdio ^
 
 endlocal
