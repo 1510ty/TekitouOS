@@ -148,21 +148,21 @@ pub extern "win64" fn _start(boot_info: *const BootInfo) -> !{
     println!("Starting TekitouOS ...");
     println!("TekitouOSを起動しています...");
 
-    println!("Initializing GDT...");
+    println!("GDTの初期化中...");
 
     gdt::init();
 
-    println!("Initialized GDT!");
-    println!("Initializing IDT...");
+    println!("GDTの初期化完了");
+    println!("IDTの初期化中...");
 
 
     idt::init();
 
-    println!("Initialized IDT!");
+    println!("IDTの初期化完了!");
 
 
 
-    println!("Initializing PIC...");
+    println!("PICの初期化中...");
 
 
     pic::init_and_mask_all();
@@ -170,18 +170,18 @@ pub extern "win64" fn _start(boot_info: *const BootInfo) -> !{
     pic::pit_init(100);
     pic::unmask(0);
 
-    println!("Initialized PIC!");
+    println!("PICの初期化完了!");
 
-    println!("Initializing PS/2 Keyboard...");
+    println!("PS/2キーボードを初期化中...");
 
     match keyboard::init() {
         Ok(()) => {
-            println!("Initialized PS/2 Keyboard!");
+            println!("PS/2キーボードの初期化完了!");
         }
 
         Err(error) => {
             println!(
-            "[WARN] PS/2 Keyboard initialization failed: {:?}",
+            "[注意] PS/2キーボードの初期化に失敗しました: {:?}",
             error
         );
         }
@@ -189,43 +189,43 @@ pub extern "win64" fn _start(boot_info: *const BootInfo) -> !{
 
 
 
-    println!("Initializing Memory...");
+    println!("メモリ関連の初期化中...");
 
     if !memory::init(info) {
         halt();
     }
 
-    println!("Initialized Memory!");
-    println!("Initializing NXE...");
+    println!("メモリ関連の初期化成功!");
+    println!("NXEの初期化中...");
 
     if cpu::enable_nxe().is_err() {
         halt();
     }
 
-    println!("Initialized NXE!");
-    println!("Changing PML4...");
+    println!("NXEの初期化成功!");
+    println!("PML4の切り替え中...");
 
     // _start は戻らないので、この変数は drop されない。
     // (名前に _ を付けても、単独の `_` と違って即 drop はされない)
     let _kernel_space = crate::paging::change_pml4::change_pml4();
 
-    println!("Changed PML4!");
-    println!("Initializing Heap...");
+    println!("PML4の切り替え成功!");
+    println!("ヒープの初期化中...");
 
 
     if !heap::init() {
         halt();
     }
 
-    println!("Initialized Heap!");
+    println!("ヒープの初期化成功!");
 
-    println!("Starting SelfTest...");
+    println!("セルフテストの実行中...");
 
     self_test::run();
 
-    println!("Cleared SelfTest!");
+    println!("セルフテスト合格!");
 
-    println!("TekitouOS Initialize Success!");
+    println!("TekitouOSの起動に成功しました: ??秒");
 
     let mut keyboard_state = keyboard::Keyboard::new();
     let mut line_editor = input::LineEditor::new();
