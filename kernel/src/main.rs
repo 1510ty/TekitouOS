@@ -15,13 +15,15 @@ mod idt;
 mod pic;
 mod font;
 mod console;
+mod keyboard;
+mod input;
+mod shell;
 
-use alloc::string::ToString;
+use crate::basic_renderer::{ScreenColor, fill_screen};
 use core::cell::UnsafeCell;
-use core::mem::{size_of, MaybeUninit};
+use core::mem::{MaybeUninit, size_of};
 use core::panic::PanicInfo;
 use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
-use crate::basic_renderer::{fill_screen, ScreenColor};
 
 #[macro_export]
 macro_rules! fatal {
@@ -170,6 +172,21 @@ pub extern "win64" fn _start(boot_info: *const BootInfo) -> !{
 
     println!("Initialized PIC!");
 
+    println!("Initializing PS/2 Keyboard...");
+
+    match keyboard::init() {
+        Ok(()) => {
+            println!("Initialized PS/2 Keyboard!");
+        }
+
+        Err(error) => {
+            println!(
+            "[WARN] PS/2 Keyboard initialization failed: {:?}",
+            error
+        );
+        }
+    }
+
 
 
     println!("Initializing Memory...");
@@ -210,17 +227,47 @@ pub extern "win64" fn _start(boot_info: *const BootInfo) -> !{
 
     println!("TekitouOS Initialize Success!");
 
+    let mut keyboard_state = keyboard::Keyboard::new();
+    let mut line_editor = input::LineEditor::new();
+
+    print!("tekitou@kernel:~$ ");
 
     unsafe { core::arch::asm!("sti", options(nomem, nostack)); }
-
-    let mut last = 0;
+    //
+    // let mut last = 0;
     loop {
         unsafe { core::arch::asm!("hlt", options(nomem, nostack)); }
-        let t = idt::TICKS.load(Ordering::Relaxed);
-        if t / 100 != last {
-            last = t / 100;
-            println!("tick {}s", last);
+        while let Some(event) = keyboard_state.pop_event() {
+            match line_editor.process(event) {
+                input::LineStatus::Editing => {}
+
+                input::LineStatus::Submitted => {
+                    let result = shell::execute(
+                        line_editor.as_str()
+                    );
+
+                    line_editor.clear();
+
+                    match result {
+                        shell::CommandResult::Continue => {}
+
+                        shell::CommandResult::PowerOffRequested => {
+                            println!(
+                                "電源OFFはまだ出来ないよ()"
+                            );
+                        }
+                    }
+
+                    print!("tekitou@kernel:~$ ");
+                }
+            }
         }
+
+        // let t = idt::TICKS.load(Ordering::Relaxed);
+        // if t / 100 != last {
+        //     last = t / 100;
+        //     println!("tick {}s", last);
+        // }
     }
 }
 

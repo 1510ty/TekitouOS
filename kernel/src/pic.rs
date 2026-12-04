@@ -1,4 +1,4 @@
-// pic.rs
+// TekitouOS/kernel/src/pic.rs
 use core::arch::asm;
 
 unsafe fn outb(port: u16, v: u8) { asm!("out dx, al", in("dx") port, in("al") v, options(nomem, nostack, preserves_flags)); }

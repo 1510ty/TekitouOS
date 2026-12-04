@@ -217,6 +217,14 @@ extern "sysv64" fn divide_error(frame: &InterruptStackFrame) {
     crate::fatal!("#DE divide error rip={:#x}", frame.rip);
 }
 
+extern "sysv64" fn keyboard_irq(
+    _frame: &InterruptStackFrame,
+) {
+    crate::keyboard::handle_interrupt();
+
+    pic::eoi(1);
+}
+
 
 // ---- スタブの実体 ----
 isr_no_err!(stub_unhandled, unhandled);
@@ -226,6 +234,7 @@ isr_with_err!(stub_double_fault, double_fault, diverging);
 isr_with_err!(stub_general_protection, general_protection);
 isr_with_err!(stub_page_fault, page_fault);
 isr_no_err!(stub_divide_error, divide_error);
+isr_no_err!(stub_keyboard, keyboard_irq);
 
 pub fn init() {
     let cs = crate::gdt::KERNEL_CS; // GDT側のセレクタ定数に合わせる
@@ -241,6 +250,7 @@ pub fn init() {
         (*idt).0[13] = IdtEntry::new(stub_general_protection as *const () as usize as u64, cs, 0);
         (*idt).0[14] = IdtEntry::new(stub_page_fault as *const () as usize as u64, cs, 0);
         (*idt).0[0x20] = IdtEntry::new(stub_timer as *const () as usize as u64, cs, 0);
+        (*idt).0[0x21] = IdtEntry::new(stub_keyboard as *const () as usize as u64, cs, 0);
 
         let ptr = DescriptorTablePointer {
             limit: (size_of::<Idt>() - 1) as u16,

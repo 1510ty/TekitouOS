@@ -46,7 +46,25 @@ struct Console {
 
     screen_width: usize,
     rows: usize,
+
+    history: [GlyphPosition; HISTORY_CAPACITY],
+    history_len: usize,
 }
+
+const HISTORY_CAPACITY: usize = 256;
+
+#[derive(Clone, Copy)]
+struct GlyphPosition {
+    x: usize,
+    row: usize,
+    width: usize,
+}
+
+const EMPTY_GLYPH_POSITION: GlyphPosition = GlyphPosition {
+    x: 0,
+    row: 0,
+    width: 0,
+};
 
 /// コンソールを初期化する。
 pub fn init(info: &'static BootInfo) -> Result<(), InitError> {
@@ -83,6 +101,9 @@ pub fn init(info: &'static BootInfo) -> Result<(), InitError> {
 
         screen_width: width,
         rows: height / FONT_HEIGHT,
+
+        history: [EMPTY_GLYPH_POSITION; HISTORY_CAPACITY],
+        history_len: 0,
     };
 
     unsafe {
@@ -165,13 +186,17 @@ impl Console {
         }
 
         // 右端を超える場合は次の行へ。
-        if self.cursor_x.saturating_add(width)
-            > self.screen_width
-        {
+        if self.cursor_x.saturating_add(width) > self.screen_width {
             self.newline();
         }
 
         let y = self.cursor_row * FONT_HEIGHT;
+
+        let position = GlyphPosition {
+            x: self.cursor_x,
+            row: self.cursor_row,
+            width,
+        };
 
         if basic_renderer::draw_glyph(
             self.info,
@@ -182,6 +207,7 @@ impl Console {
             self.foreground,
             Some(self.background),
         ) {
+            self.remember_glyph(position);
             self.cursor_x += width;
         }
     }
@@ -211,6 +237,7 @@ impl Console {
         let framebuffer =
             self.info.framebuffer_base as *mut u32;
 
+        // 16ピクセル上へ移動。
         for y in 0..usable_height.saturating_sub(FONT_HEIGHT) {
             let src_row = (y + FONT_HEIGHT) * pitch;
             let dst_row = y * pitch;
@@ -225,6 +252,7 @@ impl Console {
             }
         }
 
+        // 最下行を消去。
         let _ = basic_renderer::fill_rect(
             self.info,
             0,
@@ -234,8 +262,72 @@ impl Console {
             self.background,
         );
 
+        // 描画履歴の座標もスクロールに合わせる。
+        let mut retained = 0;
+
+        for i in 0..self.history_len {
+            let mut position = self.history[i];
+
+            // 最上段にあった文字は画面外へ出た。
+            if position.row == 0 {
+                continue;
+            }
+
+            position.row -= 1;
+
+            self.history[retained] = position;
+            retained += 1;
+        }
+
+        self.history_len = retained;
+
         self.cursor_x = 0;
         self.cursor_row = self.rows - 1;
+    }
+
+    fn remember_glyph(&mut self, position: GlyphPosition) {
+        // 履歴が満杯なら最も古い1文字を破棄。
+        if self.history_len == HISTORY_CAPACITY {
+            for i in 1..HISTORY_CAPACITY {
+                self.history[i - 1] = self.history[i];
+            }
+
+            self.history_len -= 1;
+        }
+
+        self.history[self.history_len] = position;
+        self.history_len += 1;
+    }
+
+    /// 直前に描画した1文字を削除する。
+    fn backspace(&mut self) -> bool {
+        if self.history_len == 0 {
+            return false;
+        }
+
+        let position = self.history[self.history_len - 1];
+
+        let y = position.row * FONT_HEIGHT;
+
+        // 文字が描画されていた領域を背景色で消去。
+        if !basic_renderer::fill_rect(
+            self.info,
+            position.x,
+            y,
+            position.width,
+            FONT_HEIGHT,
+            self.background,
+        ) {
+            return false;
+        }
+
+        self.history_len -= 1;
+
+        // 描画前の位置へカーソルを戻す。
+        self.cursor_x = position.x;
+        self.cursor_row = position.row;
+
+        true
     }
 }
 
@@ -309,6 +401,68 @@ pub fn clear() -> bool {
 
         console.cursor_x = 0;
         console.cursor_row = 0;
+        console.history_len = 0;
+
+        true
+    })
+        .unwrap_or(false)
+}
+
+/// 1文字を出力する。
+pub fn write_char(ch: char) {
+    let _ = with_console(|console| {
+        console.put_char(ch);
+    });
+}
+
+/// 文字列を出力する。
+pub fn write_str(s: &str) {
+    let _ = with_console(|console| {
+        for ch in s.chars() {
+            console.put_char(ch);
+        }
+    });
+}
+
+/// 直前の文字を削除する。
+pub fn backspace() -> bool {
+    with_console(|console| {
+        console.backspace()
+    })
+        .unwrap_or(false)
+}
+
+/// 現在のカーソル位置を取得する。
+///
+/// 戻り値は (x, y) のピクセル座標。
+pub fn get_cursor() -> Option<(usize, usize)> {
+    with_console(|console| {
+        (
+            console.cursor_x,
+            console.cursor_row * FONT_HEIGHT,
+        )
+    })
+}
+
+/// カーソル位置を変更する。
+///
+/// xはピクセル座標、yは16ピクセル単位の行位置。
+/// 位置変更後は古い描画履歴を破棄する。
+pub fn set_cursor(x: usize, y: usize) -> bool {
+    with_console(|console| {
+        let usable_height = console.rows * FONT_HEIGHT;
+
+        if x > console.screen_width
+            || y >= usable_height
+            || y % FONT_HEIGHT != 0
+        {
+            return false;
+        }
+
+        console.cursor_x = x;
+        console.cursor_row = y / FONT_HEIGHT;
+
+        console.history_len = 0;
 
         true
     })
