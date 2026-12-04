@@ -187,7 +187,7 @@ extern "sysv64" fn unhandled(frame: &InterruptStackFrame) {
 
 
 extern "sysv64" fn breakpoint(frame: &InterruptStackFrame) {
-    crate::serial_println!("[EXCEPTION] #BP rip={:#x}", frame.rip);
+    crate::println!("[EXCEPTION] #BP rip={:#x}", frame.rip);
 }
 
 extern "sysv64" fn invalid_opcode(frame: &InterruptStackFrame) {

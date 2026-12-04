@@ -1,3 +1,4 @@
+// TekitouOS/kernel/src/serial.rs
 //! COM1 シリアルポートへのポーリング出力。
 //! ヒープ不要・割り込み不要で、panic ハンドラからも安全に使える。
 

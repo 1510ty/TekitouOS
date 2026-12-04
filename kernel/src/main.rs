@@ -13,6 +13,8 @@ pub mod serial;
 mod gdt;
 mod idt;
 mod pic;
+mod font;
+mod console;
 
 use alloc::string::ToString;
 use core::cell::UnsafeCell;
@@ -22,28 +24,33 @@ use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 use crate::basic_renderer::{fill_screen, ScreenColor};
 
 #[macro_export]
-macro_rules! serial_print {
-    ($($arg:tt)*) => {
-        $crate::serial::_print(core::format_args!($($arg)*))
-    };
-}
-
-#[macro_export]
-macro_rules! serial_println {
-    () => {
-        $crate::serial_print!("\n")
-    };
+macro_rules! fatal {
     ($($arg:tt)*) => {{
-        $crate::serial_print!($($arg)*);
-        $crate::serial_print!("\n");
+        $crate::println!("[FATAL] {}", core::format_args!($($arg)*));
+        $crate::halt()
     }};
 }
 
 #[macro_export]
-macro_rules! fatal {
+macro_rules! print {
     ($($arg:tt)*) => {{
-        $crate::serial_println!("[FATAL] {}", core::format_args!($($arg)*));
-        $crate::halt()
+        $crate::console::_print(
+            core::format_args!($($arg)*)
+        );
+    }};
+}
+
+#[macro_export]
+macro_rules! println {
+    () => {
+        $crate::print!("\n")
+    };
+
+    ($($arg:tt)*) => {{
+        $crate::print!(
+            "{}\n",
+            core::format_args!($($arg)*)
+        );
     }};
 }
 
@@ -114,34 +121,46 @@ pub extern "win64" fn _start(boot_info: *const BootInfo) -> !{
 
     serial::init();
 
-    serial_println!("Successfully moved to TekitouOS Kernel.");
+    println!("Successfully moved to TekitouOS Kernel.");
 
-    serial_println!("Starting TekitouOS ...");
-
-    serial_println!("Checking BootInfo ...");
+    println!("Checking BootInfo ...");
 
     // 検証 → 自前領域へコピー → コピー側への参照を得る。
     let info = init_boot_info(boot_info);
 
-    serial_println!("Checked BootInfo!");
+    println!("Checked BootInfo!");
 
-    fill_screen(info, ScreenColor::White);
+    if let Err(error) = console::init(info) {
+        println!(
+        "[FATAL] Console initialization failed: {:?}",
+        error
+    );
 
-    serial_println!("Initializing GDT...");
+        halt();
+    }
+
+    println!("====================");
+    println!("TekitouOS");
+    println!("(C) 2023-2026 1510ty");
+    println!("====================");
+    println!("Starting TekitouOS ...");
+    println!("TekitouOSを起動しています...");
+
+    println!("Initializing GDT...");
 
     gdt::init();
 
-    serial_println!("Initialized GDT!");
-    serial_println!("Initializing IDT...");
+    println!("Initialized GDT!");
+    println!("Initializing IDT...");
 
 
     idt::init();
 
-    serial_println!("Initialized IDT!");
+    println!("Initialized IDT!");
 
 
 
-    serial_println!("Initializing PIC...");
+    println!("Initializing PIC...");
 
 
     pic::init_and_mask_all();
@@ -149,49 +168,48 @@ pub extern "win64" fn _start(boot_info: *const BootInfo) -> !{
     pic::pit_init(100);
     pic::unmask(0);
 
-    serial_println!("Initialized PIC!");
+    println!("Initialized PIC!");
 
 
 
-    serial_println!("Initializing Memory...");
+    println!("Initializing Memory...");
 
     if !memory::init(info) {
         halt();
     }
 
-    serial_println!("Initialized Memory!");
-    serial_println!("Initializing NXE...");
+    println!("Initialized Memory!");
+    println!("Initializing NXE...");
 
     if cpu::enable_nxe().is_err() {
         halt();
     }
 
-    serial_println!("Initialized NXE!");
-    serial_println!("Changing PML4...");
+    println!("Initialized NXE!");
+    println!("Changing PML4...");
 
     // _start は戻らないので、この変数は drop されない。
     // (名前に _ を付けても、単独の `_` と違って即 drop はされない)
     let _kernel_space = crate::paging::change_pml4::change_pml4();
 
-    serial_println!("Changed PML4!");
-    serial_println!("Initializing Heap...");
+    println!("Changed PML4!");
+    println!("Initializing Heap...");
 
 
     if !heap::init() {
         halt();
     }
 
-    serial_println!("Initialized Heap!");
+    println!("Initialized Heap!");
 
-    serial_println!("Starting SelfTest...");
+    println!("Starting SelfTest...");
 
     self_test::run();
 
-    serial_println!("Cleared SelfTest!");
+    println!("Cleared SelfTest!");
 
-    serial_println!("TekitouOS Initialize Success!");
+    println!("TekitouOS Initialize Success!");
 
-    fill_screen(info, ScreenColor::Green);
 
     unsafe { core::arch::asm!("sti", options(nomem, nostack)); }
 
@@ -201,10 +219,7 @@ pub extern "win64" fn _start(boot_info: *const BootInfo) -> !{
         let t = idt::TICKS.load(Ordering::Relaxed);
         if t / 100 != last {
             last = t / 100;
-            serial_println!("tick {}s", last);
-            // 実機確認用：文字の代わりに1秒ごとに色を変える（Lチカならぬ画面チカ）
-            let color = if last % 2 == 0 { ScreenColor::Green } else { ScreenColor::White };
-            fill_screen(info, color);
+            println!("tick {}s", last);
         }
     }
 }
@@ -314,7 +329,7 @@ fn memory_map_is_valid(info: &BootInfo) -> bool {
 fn halt() -> ! {
     if !HALTING.swap(true, Ordering::SeqCst) {
         let loc = core::panic::Location::caller();
-        serial_println!("TekitouOS halted at {}:{}:{}", loc.file(), loc.line(), loc.column());
+        println!("TekitouOS halted at {}:{}:{}", loc.file(), loc.line(), loc.column());
 
         let info = BOOT_INFO_PTR.load(Ordering::Acquire);
         if !info.is_null() {
@@ -346,6 +361,6 @@ fn panic(info: &PanicInfo<'_>) -> ! {
         halt_forever();
     }
 
-    serial_println!("[PANIC] {}", info);
+    println!("[PANIC] {}", info);
     halt();
 }
