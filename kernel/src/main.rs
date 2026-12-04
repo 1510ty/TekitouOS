@@ -18,6 +18,7 @@ mod console;
 mod keyboard;
 mod input;
 mod shell;
+mod acpi;
 
 use crate::basic_renderer::{ScreenColor, fill_screen};
 use core::cell::UnsafeCell;
@@ -57,7 +58,7 @@ macro_rules! println {
 }
 
 const BOOT_INFO_MAGIC: u64 = 0x5445_4B49_544F_4F53;
-const BOOT_INFO_VERSION: u32 = 2;
+const BOOT_INFO_VERSION: u32 = 3;
 
 const PIXEL_BLT_ONLY: u32 = 3;
 
@@ -95,6 +96,8 @@ pub struct BootInfo {
     pub memory_map_size: u64,
     pub memory_map_descriptor_size: u64,
     pub memory_map_descriptor_version: u32,
+
+    pub acpi_rsdp: u64,
 }
 
 // ---- 自前の保存領域(.bss) ----
@@ -152,13 +155,46 @@ pub extern "win64" fn _start(boot_info: *const BootInfo) -> !{
 
     gdt::init();
 
-    println!("GDTの初期化完了");
+    println!("GDTの初期化完了!");
     println!("IDTの初期化中...");
 
 
     idt::init();
 
     println!("IDTの初期化完了!");
+
+    println!("ACPIの初期化中...");
+
+    match acpi::init(info.acpi_rsdp) {
+        Ok(()) => {
+            println!("ACPIの初期化完了!");
+            match acpi::is_acpi_mode_enabled() {
+                Ok(true) => {
+                    println!("[ACPI] SCI_EN: Enabled");
+                }
+
+                Ok(false) => {
+                    println!("[ACPI] SCI_EN: Disabled");
+                }
+
+                Err(error) => {
+                    println!(
+            "[ACPI] SCI_EN check failed: {:?}",
+            error
+        );
+                }
+            }
+        }
+
+        Err(error) => {
+            println!(
+            "[注意] ACPIの初期化に失敗しました: {:?}",
+            error
+        );
+        }
+    }
+
+
 
 
 
@@ -252,9 +288,13 @@ pub extern "win64" fn _start(boot_info: *const BootInfo) -> !{
                         shell::CommandResult::Continue => {}
 
                         shell::CommandResult::PowerOffRequested => {
-                            println!(
-                                "電源OFFはまだ出来ないよ()"
-                            );
+                            println!("ACPI S5へ移行中...");
+                            match acpi::poweroff() {
+                                Ok(()) => unreachable!(),
+                                Err(error) => {
+                                    println!("電源OFFに失敗しました: {:?}", error);
+                                }
+                            }
                         }
                     }
 

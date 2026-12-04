@@ -1,3 +1,4 @@
+// TekitouOS/bootloader/src/main.rs
 
 #![no_std]
 #![no_main]
@@ -121,8 +122,8 @@ struct SystemTable {
     _runtime_services: *mut c_void,
     _boot_services: *mut c_void,
 
-    _number_of_table_entries: usize,
-    _configuration_table: *mut c_void,
+    number_of_table_entries: usize,
+    configuration_table: *const EfiConfigurationTable,
 }
 
 const EFI_BUFFER_TOO_SMALL: usize = (1usize << 63) | 5;
@@ -149,6 +150,13 @@ struct EfiGuid {
     data4: [u8; 8],
 }
 
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct EfiConfigurationTable {
+    vendor_guid: EfiGuid,
+    vendor_table: *mut c_void,
+}
+
 const LOADED_IMAGE_GUID: EfiGuid = EfiGuid {
     data1: 0x5B1B31A1,
     data2: 0x9562,
@@ -161,6 +169,28 @@ const SIMPLE_FILE_SYSTEM_GUID: EfiGuid = EfiGuid {
     data2: 0x6459,
     data3: 0x11D2,
     data4: [0x8E, 0x39, 0x00, 0xA0, 0xC9, 0x69, 0x72, 0x3B],
+};
+
+// ACPI 2.0以降
+const EFI_ACPI_20_TABLE_GUID: EfiGuid = EfiGuid {
+    data1: 0x8868E871,
+    data2: 0xE4F1,
+    data3: 0x11D3,
+    data4: [
+        0xBC, 0x22, 0x00, 0x80,
+        0xC7, 0x3C, 0x88, 0x81,
+    ],
+};
+
+// ACPI 1.0
+const ACPI_10_TABLE_GUID: EfiGuid = EfiGuid {
+    data1: 0xEB9D2D30,
+    data2: 0x2D88,
+    data3: 0x11D3,
+    data4: [
+        0x9A, 0x16, 0x00, 0x90,
+        0x27, 0x3F, 0xC1, 0x4D,
+    ],
 };
 
 type HandleProtocolFn = unsafe extern "efiapi" fn(
@@ -367,6 +397,8 @@ pub struct BootInfo {
     pub memory_map_size: u64,
     pub memory_map_descriptor_size: u64,
     pub memory_map_descriptor_version: u32,
+
+    pub acpi_rsdp: u64,
 }
 
 
@@ -443,6 +475,25 @@ pub extern "efiapi" fn efi_main(
     if system_table.is_null() {
         loop {
             core::hint::spin_loop();
+        }
+    }
+
+    // ExitBootServicesより前に取得する。
+    let acpi_rsdp_address = find_acpi_rsdp(system_table);
+
+    match acpi_rsdp_address {
+        Some(address) => {
+            println(system_table, "ACPI RSDP acquired.");
+
+            // 必要ならデバッグ用にアドレスも表示できる。
+            let _ = address;
+        }
+
+        None => {
+            println(
+                system_table,
+                "WARNING: ACPI RSDP not found."
+            );
         }
     }
 
@@ -1096,7 +1147,7 @@ pub extern "efiapi" fn efi_main(
 
     let mut boot_info = BootInfo {
         magic: BOOT_INFO_MAGIC,
-        version: 2,
+        version: 3,
         struct_size: size_of::<BootInfo>() as u32,
 
         kernel_load_base: allocated_base,
@@ -1114,6 +1165,8 @@ pub extern "efiapi" fn efi_main(
         memory_map_size: 0,
         memory_map_descriptor_size: 0,
         memory_map_descriptor_version: 0,
+
+        acpi_rsdp: acpi_rsdp_address.unwrap_or(0),
     };
 
     // BootInfoをブートローダーのスタックから独立させる
@@ -1435,6 +1488,69 @@ unsafe fn flush_console(
     unsafe {
         ((*console).output_string)(console, buffer.as_ptr());
     }
+}
+
+fn guid_equals(a: &EfiGuid, b: &EfiGuid) -> bool {
+    a.data1 == b.data1
+        && a.data2 == b.data2
+        && a.data3 == b.data3
+        && a.data4 == b.data4
+}
+
+/// UEFI Configuration TableからACPI RSDPを取得する。
+///
+/// ACPI 2.0以降を優先し、見つからない場合はACPI 1.0を使用する。
+fn find_acpi_rsdp(
+    system_table: *mut SystemTable,
+) -> Option<u64> {
+    if system_table.is_null() {
+        return None;
+    }
+
+    let (count, tables) = unsafe {
+        (
+            (*system_table).number_of_table_entries,
+            (*system_table).configuration_table,
+        )
+    };
+
+    if count == 0 || count > 4096 || tables.is_null() {
+        return None;
+    }
+
+    let mut acpi_10_address = None;
+
+    for index in 0..count {
+        let entry = unsafe {
+            tables.add(index).read()
+        };
+
+        if entry.vendor_table.is_null() {
+            continue;
+        }
+
+        // ACPI 2.0以降を優先。
+        if guid_equals(
+            &entry.vendor_guid,
+            &EFI_ACPI_20_TABLE_GUID,
+        ) {
+            return Some(
+                entry.vendor_table as usize as u64
+            );
+        }
+
+        // ACPI 1.0はフォールバック用に保存。
+        if guid_equals(
+            &entry.vendor_guid,
+            &ACPI_10_TABLE_GUID,
+        ) {
+            acpi_10_address = Some(
+                entry.vendor_table as usize as u64
+            );
+        }
+    }
+
+    acpi_10_address
 }
 
 #[panic_handler]

@@ -25,7 +25,8 @@ start "" "C:\Program Files\qemu\qemu-system-x86_64.exe" ^
     -no-reboot ^
     -no-shutdown ^
     -d int -D qemu-int.log ^
-    -monitor stdio
-    @REM     -serial stdio ^
+        -serial stdio 
+
+        @REM     -monitor stdio
 
 endlocal
